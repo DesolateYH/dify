@@ -15,9 +15,14 @@ A schedule trigger node SHALL default to visual mode, daily frequency at `12:00 
 - **WHEN** a visual schedule node is configured with `hourly` (`on_minute: 15`), `daily` (`time: "2:30 PM"`), `weekly` (`time: "12:00 AM"`, `weekdays: ["fri", "mon"]`), or `monthly` (`time: "9:05 AM"`, `monthly_days: [15, 1, "last"]`)
 - **THEN** they produce `15 * * * *`, `30 14 * * *`, `0 0 * * 1,5`, and `5 9 1,15,L * *` respectively
 
+#### Scenario: Day-of-week last-weekday syntax matches documented cron semantics
+
+- **WHEN** a cron schedule uses a day-of-week last-occurrence token such as `5L` for the last Friday, a list combining regular and last-occurrence weekdays such as `1,5L`, or `L` alone for Sunday, in any configured IANA timezone
+- **THEN** next run times match every last occurrence of the named weekday in each month (or every Sunday for `L` alone), normalized to UTC, and dates matching either restricted day field are included when both day-of-month and day-of-week are restricted
+
 #### Scenario: Invalid schedule configuration fails before persisting or executing
 
-- **WHEN** a schedule node uses an unsupported mode or frequency, specifies cron mode without a cron expression, supplies a 6-field cron string without `@`, uses an invalid 12-hour time such as `"13:00 PM"`, or specifies an invalid timezone such as `"Mars/Phobos"`
+- **WHEN** a schedule node uses an unsupported mode or frequency, specifies cron mode without a cron expression, supplies a 6-field cron string without `@`, uses an invalid 12-hour time such as `"13:00 PM"`, specifies an invalid timezone such as `"Mars/Phobos"`, or uses an invalid day-of-week last-occurrence token such as `8L`
 - **THEN** schedule evaluation fails before persisting a schedule plan or executing a schedule run
 
 ### Requirement: Synchronize one schedule plan per published workflow app

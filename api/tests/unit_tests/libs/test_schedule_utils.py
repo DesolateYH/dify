@@ -292,3 +292,107 @@ class TestDstTransitionRegression(unittest.TestCase):
 
 def test_convert_12h_to_24h_accepts_the_smallest_hour() -> None:
     assert convert_12h_to_24h("1:30 AM") == (1, 30)
+
+
+# spec: trigger-schedules/day-of-week-last-weekday-syntax-matches-documented-cron-semantics
+def test_day_of_week_last_weekday_runs_on_last_friday_of_each_month() -> None:
+    expected = [
+        datetime(2027, 1, 29, 22, 0, tzinfo=UTC),
+        datetime(2027, 2, 26, 22, 0, tzinfo=UTC),
+        datetime(2027, 3, 26, 22, 0, tzinfo=UTC),
+        datetime(2027, 4, 30, 22, 0, tzinfo=UTC),
+        datetime(2027, 5, 28, 22, 0, tzinfo=UTC),
+    ]
+
+    actual = []
+    current = datetime(2027, 1, 1, tzinfo=UTC)
+    for _ in expected:
+        next_run = calculate_next_run_at("0 22 * * 5L", "UTC", current)
+        actual.append(next_run)
+        current = next_run + timedelta(seconds=1)
+
+    assert actual == expected
+
+
+def test_day_of_week_last_weekday_uses_configured_timezone() -> None:
+    shanghai = calculate_next_run_at("0 22 * * 5L", "Asia/Shanghai", datetime(2027, 1, 1, tzinfo=UTC))
+    assert shanghai == datetime(2027, 1, 29, 14, 0, tzinfo=UTC)
+
+    new_york_winter = calculate_next_run_at("0 22 * * 5L", "America/New_York", datetime(2027, 1, 1, tzinfo=UTC))
+    new_york_spring = calculate_next_run_at("0 22 * * 5L", "America/New_York", datetime(2027, 3, 1, tzinfo=UTC))
+
+    # 22:00 EST is 03:00 UTC; after DST starts, 22:00 EDT is 02:00 UTC.
+    assert new_york_winter == datetime(2027, 1, 30, 3, 0, tzinfo=UTC)
+    assert new_york_spring == datetime(2027, 3, 27, 2, 0, tzinfo=UTC)
+    local_spring = new_york_spring.astimezone(ZoneInfo("America/New_York"))
+    assert (local_spring.month, local_spring.day, local_spring.hour, local_spring.weekday()) == (3, 26, 22, 4)
+
+
+# spec: trigger-schedules/day-of-week-last-weekday-syntax-matches-documented-cron-semantics
+def test_day_of_week_standalone_l_and_weekday_abbreviations() -> None:
+    base_time = datetime(2027, 1, 1, tzinfo=UTC)
+
+    assert calculate_next_run_at("0 22 * * L", "UTC", base_time) == datetime(2027, 1, 3, 22, 0, tzinfo=UTC)
+    assert calculate_next_run_at("0 22 * * FRIL", "UTC", base_time) == datetime(2027, 1, 29, 22, 0, tzinfo=UTC)
+    assert calculate_next_run_at("0 22 * * 7L", "UTC", base_time) == datetime(2027, 1, 31, 22, 0, tzinfo=UTC)
+
+
+# spec: trigger-schedules/day-of-week-last-weekday-syntax-matches-documented-cron-semantics
+def test_day_of_week_last_weekday_lists_and_day_of_month_or_semantics() -> None:
+    base_time = datetime(2027, 1, 1, tzinfo=UTC)
+
+    assert calculate_next_run_at("0 22 * * 1,5L", "UTC", base_time) == datetime(2027, 1, 4, 22, 0, tzinfo=UTC)
+    assert calculate_next_run_at("0 22 * * 5L,1L", "UTC", base_time) == datetime(2027, 1, 25, 22, 0, tzinfo=UTC)
+
+    # When both day fields are restricted, cron matches either field.
+    assert calculate_next_run_at("0 22 1 * 5L", "UTC", base_time) == datetime(2027, 1, 1, 22, 0, tzinfo=UTC)
+    assert calculate_next_run_at("0 22 L * 5L", "UTC", base_time) == datetime(2027, 1, 29, 22, 0, tzinfo=UTC)
+    assert calculate_next_run_at("0 22 L * 5L", "UTC", datetime(2027, 1, 29, 22, 1, tzinfo=UTC)) == datetime(
+        2027, 1, 31, 22, 0, tzinfo=UTC
+    )
+
+
+def test_day_of_week_last_weekday_rolls_over_month_and_year() -> None:
+    base_time = datetime(2027, 12, 1, tzinfo=UTC)
+
+    first = calculate_next_run_at("0 22 * * 5L", "UTC", base_time)
+    second = calculate_next_run_at("0 22 * * 5L", "UTC", first + timedelta(seconds=1))
+    third = calculate_next_run_at("0 22 * * 5L", "UTC", second + timedelta(seconds=1))
+
+    assert [first, second, third] == [
+        datetime(2027, 12, 31, 22, 0, tzinfo=UTC),
+        datetime(2028, 1, 28, 22, 0, tzinfo=UTC),
+        datetime(2028, 2, 25, 22, 0, tzinfo=UTC),
+    ]
+
+
+def test_last_day_of_month_syntax_is_unchanged() -> None:
+    assert calculate_next_run_at("0 22 L * *", "UTC", datetime(2027, 1, 1, tzinfo=UTC)) == datetime(
+        2027, 1, 31, 22, 0, tzinfo=UTC
+    )
+
+
+def test_croniter_last_weekday_prefix_remains_supported() -> None:
+    assert calculate_next_run_at("0 22 * * L5", "UTC", datetime(2027, 1, 1, tzinfo=UTC)) == datetime(
+        2027, 1, 29, 22, 0, tzinfo=UTC
+    )
+
+
+@pytest.mark.parametrize(
+    "cron_expression",
+    [
+        "0 22 * * 8L",
+        "0 22 * * 08L",
+        "0 22 * * 5l",
+        "0 22 * * 5LL",
+        "0 22 * * 5L/2",
+        "0 22 * * 5L-7L",
+        "0 22 * * MONDAYL",
+        "0 22 * * 5L,",
+        "0 22 32 * 5L",
+    ],
+)
+# spec: trigger-schedules/invalid-schedule-configuration-fails-before-persisting-or-executing
+def test_invalid_day_of_week_last_weekday_syntax_is_rejected(cron_expression: str) -> None:
+    with pytest.raises((CroniterBadCronError, ValueError)):
+        calculate_next_run_at(cron_expression, "UTC", datetime(2027, 1, 1, tzinfo=UTC))

@@ -8,12 +8,12 @@ from zoneinfo import ZoneInfoNotFoundError
 import pytest
 
 from constants.trigger import TRIGGER_SCHEDULE_NODE_TYPE
-from core.workflow.nodes.trigger_schedule.entities import TriggerScheduleNodeData, VisualConfig
+from core.workflow.nodes.trigger_schedule.entities import ScheduleConfig, TriggerScheduleNodeData, VisualConfig
 from core.workflow.nodes.trigger_schedule.exc import ScheduleConfigError
 from graphon.entities.graph_config import NodeConfigDict
 from libs.schedule_utils import calculate_next_run_at, convert_12h_to_24h
 from models.workflow import Workflow
-from services.trigger.schedule_service import ScheduleService
+from services.trigger.schedule_service import SchedulePublicationService, ScheduleService
 from tests.helpers.unit.model_factories import make_workflow
 
 
@@ -629,6 +629,39 @@ def test_extract_schedule_config_should_raise_when_mode_invalid() -> None:
     # Act / Assert
     with pytest.raises(ScheduleConfigError, match="Invalid schedule mode: invalid"):
         ScheduleService.extract_schedule_config(graph_data=workflow.graph_dict)
+
+
+# spec: trigger-schedules/day-of-week-last-weekday-syntax-matches-documented-cron-semantics
+def test_schedule_publication_sync_accepts_day_of_week_last_weekday_cron() -> None:
+    captured: dict[str, Any] = {}
+
+    def writer(*, tenant_id: str, app_id: str, config: ScheduleConfig | None, next_run_at: datetime | None) -> None:
+        captured["tenant_id"] = tenant_id
+        captured["app_id"] = app_id
+        captured["config"] = config
+        captured["next_run_at"] = next_run_at
+
+    service = SchedulePublicationService(sync_schedule=writer, now=lambda: datetime(2027, 1, 1, tzinfo=UTC))
+    graph = {
+        "nodes": [
+            {
+                "id": "schedule-node",
+                "data": {
+                    "type": TRIGGER_SCHEDULE_NODE_TYPE,
+                    "mode": "cron",
+                    "cron_expression": "0 22 * * 5L",
+                    "timezone": "UTC",
+                },
+            }
+        ]
+    }
+
+    service.sync(tenant_id="tenant-1", app_id="app-1", graph=graph)
+
+    config = captured["config"]
+    assert isinstance(config, ScheduleConfig)
+    assert config.cron_expression == "0 22 * * 5L"
+    assert captured["next_run_at"] == datetime(2027, 1, 29, 22, 0, tzinfo=UTC)
 
 
 if __name__ == "__main__":
